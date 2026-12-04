@@ -1,0 +1,40 @@
+name: Collect SRC Counts
+
+on:
+  schedule:
+    # Every 30 min across UCR SRC hours in both PST and PDT (skips ~1 AM - 5 AM PT).
+    - cron: '*/30 0-8,13-23 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect-counts
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch GoBoard snapshot
+        run: |
+          python3 collect_counts.py \
+            --data counts_snapshots.jsonl \
+            --log collector.log
+
+      - name: Commit and push updated snapshot
+        run: |
+          if git status --porcelain | grep -q 'counts_snapshots\.jsonl'; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add counts_snapshots.jsonl collector.log
+            git commit -m "chore: append counts snapshot"
+            git pull --rebase origin main
+            git push origin main
+          else
+            echo "Snapshot unchanged; nothing to push."
+          fi
