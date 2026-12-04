@@ -2,8 +2,8 @@ name: Collect SRC Counts
 
 on:
   schedule:
-    # Every 30 min across UCR SRC hours in both PST and PDT (skips ~1 AM - 5 AM PT).
-    - cron: '*/30 0-8,13-23 * * *'
+    # Twice an hour at off-peak minutes (:12 and :42) to avoid GitHub's :00/:30 queue drops.
+    - cron: '12,42 * * * *'
   workflow_dispatch:
 
 permissions:
