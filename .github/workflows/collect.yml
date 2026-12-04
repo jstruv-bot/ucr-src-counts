@@ -1,13 +1,17 @@
 name: Collect SRC Counts
 
+# GitHub's cron is best-effort and has skipped every tick on this repo, so each run
+# loops for ~5.5 h collecting every 15 min, then dispatches the next run itself.
+# The schedule is only a watchdog that restarts the chain if it ever breaks; the
+# concurrency group keeps a single collector running at a time.
 on:
   schedule:
-    # Twice an hour at off-peak minutes (:12 and :42) to avoid GitHub's :00/:30 queue drops.
-    - cron: '12,42 * * * *'
+    - cron: '12 */6 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: collect-counts
@@ -16,25 +20,34 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
+    timeout-minutes: 350
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Fetch GoBoard snapshot
+      - name: Collect every 15 minutes
         run: |
-          python3 collect_counts.py \
-            --data counts_snapshots.jsonl \
-            --log collector.log
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          end=$(( $(date +%s) + 330 * 60 ))
+          while :; do
+            python3 collect_counts.py --data counts_snapshots.jsonl --log collector.log || true
+            if git status --porcelain | grep -q 'counts_snapshots\.jsonl'; then
+              git add counts_snapshots.jsonl collector.log
+              git commit -q -m "chore: append counts snapshot"
+              for attempt in 1 2 3; do
+                git pull -q --rebase origin main && git push -q origin main && break
+                sleep 20
+              done
+            fi
+            now=$(date +%s)
+            next=$(( (now / 900 + 1) * 900 + 120 ))
+            [ "$next" -ge "$end" ] && break
+            sleep $(( next - now ))
+          done
 
-      - name: Commit and push updated snapshot
-        run: |
-          if git status --porcelain | grep -q 'counts_snapshots\.jsonl'; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add counts_snapshots.jsonl collector.log
-            git commit -m "chore: append counts snapshot"
-            git pull --rebase origin main
-            git push origin main
-          else
-            echo "Snapshot unchanged; nothing to push."
-          fi
+      - name: Start the next run
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run collect.yml --repo "$GITHUB_REPOSITORY" --ref main
