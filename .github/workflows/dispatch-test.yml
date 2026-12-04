@@ -1,0 +1,16 @@
+name: Dispatch test
+on:
+  workflow_dispatch:
+    inputs:
+      hop:
+        default: '1'
+permissions:
+  actions: write
+jobs:
+  hop:
+    runs-on: ubuntu-latest
+    steps:
+      - if: inputs.hop == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run dispatch-test.yml --repo "$GITHUB_REPOSITORY" --ref main -f hop=2
