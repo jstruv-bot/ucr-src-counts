@@ -12,6 +12,7 @@ on:
 permissions:
   contents: write
   actions: write
+  issues: write
 
 concurrency:
   group: collect-counts
@@ -26,25 +27,34 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Collect every 15 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           end=$(( $(date +%s) + 330 * 60 ))
+          unhealthy=0
           while :; do
             python3 collect_counts.py --data counts_snapshots.jsonl --log collector.log || true
+            push_problem=""
             if git status --porcelain | grep -q 'counts_snapshots\.jsonl'; then
               git add counts_snapshots.jsonl collector.log
               git commit -q -m "chore: append counts snapshot"
+              pushed=0
               for attempt in 1 2 3; do
-                git pull -q --rebase origin main && git push -q origin main && break
+                git pull -q --rebase origin main && git push -q origin main && { pushed=1; break; }
+                git rebase --abort 2>/dev/null || true
                 sleep 20
               done
+              [ "$pushed" = 1 ] || push_problem="Pushing a new snapshot to main failed 3 times."
             fi
+            if bash health.sh "$push_problem"; then unhealthy=0; else unhealthy=1; fi
             now=$(date +%s)
             next=$(( (now / 900 + 1) * 900 + 120 ))
             [ "$next" -ge "$end" ] && break
             sleep $(( next - now ))
           done
+          exit $unhealthy
 
       - name: Start the next run
         if: ${{ !cancelled() }}
